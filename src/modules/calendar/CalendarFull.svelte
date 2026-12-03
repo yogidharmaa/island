@@ -1,7 +1,9 @@
 <script lang="ts">
-  // Agenda: today / tomorrow events and tasks due.
+  // Agenda: the next 7 days grouped per day, then tasks due.
   import { store, t } from '../../lib/state.svelte';
   import { dayDiff, fmtClock } from '../../lib/format';
+  import { fmtDayLabel } from '../../lib/i18n';
+  import type { CalEvent } from '../../lib/types';
   import IconButton from '../../ui/IconButton.svelte';
   import Connect from './Connect.svelte';
   import EventRow from './EventRow.svelte';
@@ -12,8 +14,21 @@
       ? store.gdata.events.filter((e) => e.end > store.now).sort((a, b) => a.start - b.start)
       : [],
   );
-  const today = $derived(upcoming.filter((e) => dayDiff(Math.max(e.start, store.now), store.now) <= 0));
-  const later = $derived(upcoming.filter((e) => dayDiff(Math.max(e.start, store.now), store.now) > 0));
+  // Ongoing events count for today; everything else by its start day.
+  const days = $derived.by(() => {
+    const groups: { key: number; label: string; events: CalEvent[] }[] = [];
+    for (const e of upcoming) {
+      const at = Math.max(e.start, store.now);
+      const key = dayDiff(at, store.now);
+      let g = groups.find((x) => x.key === key);
+      if (!g) {
+        g = { key, label: fmtDayLabel(store.lang, at, store.now), events: [] };
+        groups.push(g);
+      }
+      g.events.push(e);
+    }
+    return groups;
+  });
   const tasks = $derived(store.settings.tasksEnabled ? store.gdata.tasks : []);
 </script>
 
@@ -44,18 +59,15 @@
     {:else}
       <div class="scroll list">
         {#if store.settings.calendarEnabled}
-          <div class="sec tag">{t('cal.today')}</div>
-          {#each today as ev (ev.id)}
-            <EventRow {ev} />
-          {:else}
-            <div class="none t-small">{t('cal.noEvents')}</div>
-          {/each}
-          {#if later.length}
-            <div class="sec tag">{t('cal.tomorrow')}</div>
-            {#each later as ev (ev.id)}
+          {#each days as d (d.key)}
+            <div class="sec tag">{d.label}</div>
+            {#each d.events as ev (ev.id)}
               <EventRow {ev} />
             {/each}
-          {/if}
+          {:else}
+            <div class="sec tag">{t('cal.today')}</div>
+            <div class="none t-small">{t('cal.noEvents')}</div>
+          {/each}
         {/if}
         {#if store.settings.tasksEnabled}
           <div class="sec tag">{t('cal.tasks')}</div>

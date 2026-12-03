@@ -619,10 +619,11 @@ fn parse_gtime(t: &GTime) -> Option<(i64, bool)> {
 async fn fetch_events(app: &AppHandle) -> Result<Vec<CalEvent>, String> {
     let now = Local::now();
     let time_min = (now - chrono::Duration::hours(6)).to_rfc3339();
-    let end_tomorrow = util::day_start_ms(util::today() + chrono::Duration::days(2));
+    // Agenda window: from 6 h ago to the end of the 7th day ahead.
+    let end_tomorrow = util::day_start_ms(util::today() + chrono::Duration::days(8));
     let time_max = util::local_from_ms(end_tomorrow)
         .map(|d| d.to_rfc3339())
-        .unwrap_or_else(|| (now + chrono::Duration::hours(48)).to_rfc3339());
+        .unwrap_or_else(|| (now + chrono::Duration::days(8)).to_rfc3339());
     let resp: EventsResp = get_json(
         app,
         EVENTS_URL,
@@ -631,7 +632,7 @@ async fn fetch_events(app: &AppHandle) -> Result<Vec<CalEvent>, String> {
             ("timeMax", time_max.as_str()),
             ("singleEvents", "true"),
             ("orderBy", "startTime"),
-            ("maxResults", "100"),
+            ("maxResults", "250"),
         ],
     )
     .await?;
@@ -679,7 +680,7 @@ async fn fetch_tasks(app: &AppHandle) -> Result<Vec<TaskItem>, String> {
         let mut query: Vec<(&str, &str)> = vec![
             ("showCompleted", "false"),
             ("showHidden", "false"),
-            ("maxResults", "100"),
+            ("maxResults", "250"),
         ];
         if !due_max.is_empty() {
             query.push(("dueMax", due_max.as_str()));
