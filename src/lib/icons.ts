@@ -1,0 +1,73 @@
+// Island's own icon set (24×24 grid, drawn for this app). Each icon is a list
+// of shapes rendered by ui/Icon.svelte: stroked by default, filled with `fill`.
+
+export type Shape = { d: string; fill?: boolean } | { c: [number, number, number]; fill?: boolean };
+
+function gear(): string {
+  const teeth = 8;
+  const rOut = 9.6;
+  const rIn = 7.3;
+  const pts: string[] = [];
+  for (let i = 0; i < teeth; i++) {
+    const a = (i / teeth) * Math.PI * 2;
+    const w = (Math.PI * 2) / teeth;
+    for (const [r, k] of [
+      [rIn, -0.3],
+      [rOut, -0.17],
+      [rOut, 0.17],
+      [rIn, 0.3],
+    ] as const) {
+      const x = 12 + r * Math.cos(a + k * w);
+      const y = 12 + r * Math.sin(a + k * w);
+      pts.push(`${x.toFixed(2)},${y.toFixed(2)}`);
+    }
+  }
+  return `M${pts.join('L')}Z`;
+}
+
+export const ICONS = {
+  chart: [{ d: 'M4 19.5h16' }, { d: 'M6.5 15l3.8-4.2 3.2 2.6 4.5-5.4' }],
+  gear: [{ d: gear() }, { c: [12, 12, 2.8] }],
+  eye: [{ d: 'M2.5 12s3.6-6.5 9.5-6.5 9.5 6.5 9.5 6.5-3.6 6.5-9.5 6.5S2.5 12 2.5 12z' }, { c: [12, 12, 2.8] }],
+  reset: [{ d: 'M4.8 13.2a7.4 7.4 0 1 0 2-6.4' }, { d: 'M4.6 4.5v4.3h4.3' }],
+  close: [{ d: 'M6.5 6.5l11 11M17.5 6.5l-11 11' }],
+  back: [{ d: 'M14.5 5.5L8 12l6.5 6.5' }],
+  chevron: [{ d: 'M9.5 5.5L16 12l-6.5 6.5' }],
+  export: [{ d: 'M12 3.8v11' }, { d: 'M7.6 8.2L12 3.8l4.4 4.4' }, { d: 'M4.8 14.5v4.7h14.4v-4.7' }],
+  check: [{ d: 'M5.2 12.6l4.4 4.4 9.2-9.6' }],
+  warn: [{ d: 'M12 6.8v7' }, { c: [12, 17.6, 1.35], fill: true }],
+  bolt: [{ d: 'M13.4 2.6L5.2 13.6h6.1l-1 7.8 8.4-11.2h-6.2l.9-7.6z', fill: true }],
+  bell: [{ d: 'M6.2 16.6v-5.4a5.8 5.8 0 0 1 11.6 0v5.4l1.6 1.6H4.6z' }, { d: 'M10 20.6a2.2 2.2 0 0 0 4 0' }],
+  calendar: [
+    { d: 'M7 5.2h10a3 3 0 0 1 3 3v9.4a3 3 0 0 1-3 3H7a3 3 0 0 1-3-3V8.2a3 3 0 0 1 3-3z' },
+    { d: 'M4 10.2h16M8.6 3.2v3.8M15.4 3.2v3.8' },
+  ],
+  music: [{ d: 'M9 17.6V6.2l10-2v11.2' }, { c: [6.6, 17.8, 2.4] }, { c: [16.6, 15.6, 2.4] }],
+  plus: [{ d: 'M12 5.2v13.6M5.2 12h13.6' }],
+  trash: [{ d: 'M4.8 7.2h14.4' }, { d: 'M9.6 7V4.8h4.8V7' }, { d: 'M6.8 7.2l.9 12.2h8.6l.9-12.2' }],
+  snooze: [{ c: [12, 12.6, 7.8] }, { d: 'M12 8.6v4.3l2.8 1.8' }, { d: 'M4.4 4.6l2.4-1.8M19.6 4.6l-2.4-1.8' }],
+  repeat: [
+    { d: 'M16.8 3.6l3 3-3 3' },
+    { d: 'M4.2 11.4V10a3.4 3.4 0 0 1 3.4-3.4h12.2' },
+    { d: 'M7.2 20.4l-3-3 3-3' },
+    { d: 'M19.8 12.6V14a3.4 3.4 0 0 1-3.4 3.4H4.2' },
+  ],
+  play: [{ d: 'M8 5.6v12.8l10.4-6.4z', fill: true }],
+  pause: [{ d: 'M7 5.2h3.4v13.6H7zM13.6 5.2H17v13.6h-3.4z', fill: true }],
+  next: [{ d: 'M5.6 6.2v11.6l8.6-5.8z', fill: true }, { d: 'M15.8 6.2h2.4v11.6h-2.4z', fill: true }],
+  prev: [{ d: 'M18.4 6.2v11.6l-8.6-5.8z', fill: true }, { d: 'M5.8 6.2h2.4v11.6H5.8z', fill: true }],
+  list: [{ d: 'M9.2 6.6h10.4M9.2 12h10.4M9.2 17.4h10.4' }, { c: [5, 6.6, 1.1], fill: true }, { c: [5, 12, 1.1], fill: true }, { c: [5, 17.4, 1.1], fill: true }],
+  sync: [{ d: 'M19.6 12a7.6 7.6 0 0 1-13.4 4.9' }, { d: 'M4.4 12a7.6 7.6 0 0 1 13.4-4.9' }, { d: 'M18.2 3.4v3.9h-3.9' }, { d: 'M5.8 20.6v-3.9h3.9' }],
+  link: [{ d: 'M13.8 4.6h5.6v5.6' }, { d: 'M19.2 4.8l-8.4 8.4' }, { d: 'M17.4 13.6v5.8H4.6V6.6h5.8' }],
+  edit: [{ d: 'M14.6 5.4l4 4L8.8 19.2H4.8v-4z' }, { d: 'M12.6 7.4l4 4' }],
+  globe: [{ c: [12, 12, 8.6] }, { d: 'M3.4 12h17.2' }, { d: 'M12 3.4c2.4 2.4 3.5 5.3 3.5 8.6s-1.1 6.2-3.5 8.6c-2.4-2.4-3.5-5.3-3.5-8.6s1.1-6.2 3.5-8.6z' }],
+  pin: [{ d: 'M12 20.8s-6.2-5.6-6.2-10.6a6.2 6.2 0 0 1 12.4 0c0 5-6.2 10.6-6.2 10.6z' }, { c: [12, 10.2, 2.1] }],
+  task: [{ d: 'M7.4 4.4h9.2a3 3 0 0 1 3 3v9.2a3 3 0 0 1-3 3H7.4a3 3 0 0 1-3-3V7.4a3 3 0 0 1 3-3z' }, { d: 'M8.4 12.2l2.6 2.6 4.8-5' }],
+  google: [{ d: 'M19.4 10.6h-7.2v3h4.2c-.5 2-2.2 3.4-4.4 3.4a5 5 0 1 1 3.3-8.8' }],
+  down: [{ d: 'M12 4.8v14.4' }, { d: 'M6.4 13.6l5.6 5.6 5.6-5.6' }],
+  up: [{ d: 'M12 19.2V4.8' }, { d: 'M6.4 10.4L12 4.8l5.6 5.6' }],
+  power: [{ d: 'M12 3.4v8' }, { d: 'M6.4 6.6a7.8 7.8 0 1 0 11.2 0' }],
+  data: [{ d: 'M4.6 6.6c0-1.6 3.3-2.8 7.4-2.8s7.4 1.2 7.4 2.8-3.3 2.8-7.4 2.8-7.4-1.2-7.4-2.8z' }, { d: 'M4.6 6.6v10.8c0 1.6 3.3 2.8 7.4 2.8s7.4-1.2 7.4-2.8V6.6' }, { d: 'M4.6 12c0 1.6 3.3 2.8 7.4 2.8s7.4-1.2 7.4-2.8' }],
+} satisfies Record<string, Shape[]>;
+
+export type IconName = keyof typeof ICONS;

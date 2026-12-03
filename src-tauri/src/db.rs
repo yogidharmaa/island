@@ -1,0 +1,402 @@
+//! SQLite storage: key/value state, hourly usage, per-app activity, reminders.
+
+use std::collections::HashMap;
+use std::path::Path;
+
+use rusqlite::{params, Connection, OptionalExtension, Row};
+
+use crate::reminders::Reminder;
+
+const SCHEMA: &str = r#"
+CREATE TABLE IF NOT EXISTS kv (
+    key   TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS usage_hourly (
+    day  TEXT    NOT NULL,
+    hour INTEGER NOT NULL,
+    recv INTEGER NOT NULL DEFAULT 0,
+    sent INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (day, hour)
+);
+CREATE TABLE IF NOT EXISTS usage_apps (
+    day     TEXT    NOT NULL,
+    hour    INTEGER NOT NULL,
+    app     TEXT    NOT NULL,
+    seconds INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (day, hour, app)
+);
+CREATE TABLE IF NOT EXISTS reminders (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    title         TEXT    NOT NULL,
+    due_at        INTEGER NOT NULL,
+    repeat        TEXT    NOT NULL DEFAULT 'none',
+    done          INTEGER NOT NULL DEFAULT 0,
+    fired_at      INTEGER,
+    snoozed_until INTEGER,
+    created_at    INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_reminders_active ON reminders (done, due_at);
+"#;
+
+pub type Usage = HashMap<(String, u32), (u64, u64)>;
+pub type AppUsage = HashMap<(String, u32, String), u64>;
+
+pub fn open(path: &Path) -> rusqlite::Result<Connection> {
+    let conn = Connection::open(path)?;
+    conn.execute_batch(SCHEMA)?;
+    Ok(conn)
+}
+
+// ---------------------------------------------------------------- key/value
+
+pub fn kv_get(conn: &Connection, key: &str) -> Option<String> {
+    conn.query_row("SELECT value FROM kv WHERE key = ?1", params![key], |r| {
+        r.get::<_, String>(0)
+    })
+    .optional()
+    .ok()
+    .flatten()
+}
+
+pub fn kv_set(conn: &Connection, key: &str, value: &str) -> rusqlite::Result<()> {
+    conn.execute(
+        "INSERT INTO kv (key, value) VALUES (?1, ?2)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        params![key, value],
+    )?;
+    Ok(())
+}
+
+pub fn kv_delete(conn: &Connection, key: &str) -> rusqlite::Result<()> {
+    conn.execute("DELETE FROM kv WHERE key = ?1", params![key])?;
+    Ok(())
+}
+
+// ---------------------------------------------------------------- usage
+
+fn as_u64(v: i64) -> u64 {
+    if v < 0 {
+        0
+    } else {
+        v as u64
+    }
+}
+
+/// Adds byte deltas (live sampling).
+pub fn add_usage(conn: &Connection, rows: &Usage) -> rusqlite::Result<()> {
+    if rows.is_empty() {
+        return Ok(());
+    }
+    let tx = conn.unchecked_transaction()?;
+    {
+        let mut stmt = tx.prepare(
+            "INSERT INTO usage_hourly (day, hour, recv, sent) VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT(day, hour) DO UPDATE SET
+                recv = recv + excluded.recv,
+                sent = sent + excluded.sent",
+        )?;
+        for ((day, hour), (recv, sent)) in rows {
+            stmt.execute(params![day, *hour as i64, *recv as i64, *sent as i64])?;
+        }
+    }
+    tx.commit()
+}
+
+/// Adds "seconds with an open connection" per app (live sampling).
+pub fn add_app_usage(conn: &Connection, rows: &AppUsage) -> rusqlite::Result<()> {
+    if rows.is_empty() {
+        return Ok(());
+    }
+    let tx = conn.unchecked_transaction()?;
+    {
+        let mut stmt = tx.prepare(
+            "INSERT INTO usage_apps (day, hour, app, seconds) VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT(day, hour, app) DO UPDATE SET seconds = seconds + excluded.seconds",
+        )?;
+        for ((day, hour, app), secs) in rows {
+            stmt.execute(params![day, *hour as i64, app, *secs as i64])?;
+        }
+    }
+    tx.commit()
+}
+
+/// Idempotent write used by the V.3 importer (keeps the larger value).
+pub fn max_usage(
+    conn: &Connection,
+    day: &str,
+    hour: u32,
+    recv: u64,
+    sent: u64,
+) -> rusqlite::Result<()> {
+    conn.execute(
+        "INSERT INTO usage_hourly (day, hour, recv, sent) VALUES (?1, ?2, ?3, ?4)
+         ON CONFLICT(day, hour) DO UPDATE SET
+            recv = max(recv, excluded.recv),
+            sent = max(sent, excluded.sent)",
+        params![day, hour as i64, recv as i64, sent as i64],
+    )?;
+    Ok(())
+}
+
+pub fn max_app_usage(
+    conn: &Connection,
+    day: &str,
+    hour: u32,
+    app: &str,
+    secs: u64,
+) -> rusqlite::Result<()> {
+    conn.execute(
+        "INSERT INTO usage_apps (day, hour, app, seconds) VALUES (?1, ?2, ?3, ?4)
+         ON CONFLICT(day, hour, app) DO UPDATE SET seconds = max(seconds, excluded.seconds)",
+        params![day, hour as i64, app, secs as i64],
+    )?;
+    Ok(())
+}
+
+pub fn day_totals(conn: &Connection, day: &str) -> rusqlite::Result<(u64, u64)> {
+    conn.query_row(
+        "SELECT SUM(recv), SUM(sent) FROM usage_hourly WHERE day = ?1",
+        params![day],
+        |r| {
+            Ok((
+                as_u64(r.get::<_, Option<i64>>(0)?.unwrap_or(0)),
+                as_u64(r.get::<_, Option<i64>>(1)?.unwrap_or(0)),
+            ))
+        },
+    )
+}
+
+/// recv + sent of every day `>= since`.
+pub fn sum_since(conn: &Connection, since: &str) -> rusqlite::Result<u64> {
+    conn.query_row(
+        "SELECT SUM(recv + sent) FROM usage_hourly WHERE day >= ?1",
+        params![since],
+        |r| Ok(as_u64(r.get::<_, Option<i64>>(0)?.unwrap_or(0))),
+    )
+}
+
+/// 24 (recv, sent) pairs for one day.
+pub fn hourly(conn: &Connection, day: &str) -> rusqlite::Result<[(u64, u64); 24]> {
+    let mut out = [(0u64, 0u64); 24];
+    let mut stmt = conn.prepare("SELECT hour, recv, sent FROM usage_hourly WHERE day = ?1")?;
+    let rows = stmt.query_map(params![day], |r| {
+        Ok((
+            r.get::<_, i64>(0)?,
+            r.get::<_, i64>(1)?,
+            r.get::<_, i64>(2)?,
+        ))
+    })?;
+    for row in rows {
+        let (h, recv, sent) = row?;
+        if (0..24).contains(&h) {
+            out[h as usize] = (as_u64(recv), as_u64(sent));
+        }
+    }
+    Ok(out)
+}
+
+/// hour -> app -> seconds for one day.
+pub fn apps_by_hour(
+    conn: &Connection,
+    day: &str,
+) -> rusqlite::Result<HashMap<u32, HashMap<String, u64>>> {
+    let mut out: HashMap<u32, HashMap<String, u64>> = HashMap::new();
+    let mut stmt = conn.prepare("SELECT hour, app, seconds FROM usage_apps WHERE day = ?1")?;
+    let rows = stmt.query_map(params![day], |r| {
+        Ok((
+            r.get::<_, i64>(0)?,
+            r.get::<_, String>(1)?,
+            r.get::<_, i64>(2)?,
+        ))
+    })?;
+    for row in rows {
+        let (h, app, secs) = row?;
+        if (0..24).contains(&h) {
+            *out.entry(h as u32).or_default().entry(app).or_insert(0) += as_u64(secs);
+        }
+    }
+    Ok(out)
+}
+
+/// `key_expr` groups rows: `day` for daily sums, `substr(day, 1, 7)` for months.
+fn grouped_sums(
+    conn: &Connection,
+    key_expr: &str,
+    since: &str,
+) -> rusqlite::Result<HashMap<String, (u64, u64)>> {
+    let sql = format!(
+        "SELECT {key_expr} AS k, SUM(recv), SUM(sent) FROM usage_hourly WHERE day >= ?1 GROUP BY k"
+    );
+    let mut out = HashMap::new();
+    let mut stmt = conn.prepare(&sql)?;
+    let rows = stmt.query_map(params![since], |r| {
+        Ok((
+            r.get::<_, String>(0)?,
+            r.get::<_, Option<i64>>(1)?.unwrap_or(0),
+            r.get::<_, Option<i64>>(2)?.unwrap_or(0),
+        ))
+    })?;
+    for row in rows {
+        let (k, recv, sent) = row?;
+        out.insert(k, (as_u64(recv), as_u64(sent)));
+    }
+    Ok(out)
+}
+
+fn grouped_apps(
+    conn: &Connection,
+    key_expr: &str,
+    since: &str,
+) -> rusqlite::Result<HashMap<String, HashMap<String, u64>>> {
+    let sql = format!(
+        "SELECT {key_expr} AS k, app, SUM(seconds) FROM usage_apps WHERE day >= ?1 GROUP BY k, app"
+    );
+    let mut out: HashMap<String, HashMap<String, u64>> = HashMap::new();
+    let mut stmt = conn.prepare(&sql)?;
+    let rows = stmt.query_map(params![since], |r| {
+        Ok((
+            r.get::<_, String>(0)?,
+            r.get::<_, String>(1)?,
+            r.get::<_, Option<i64>>(2)?.unwrap_or(0),
+        ))
+    })?;
+    for row in rows {
+        let (k, app, secs) = row?;
+        *out.entry(k).or_default().entry(app).or_insert(0) += as_u64(secs);
+    }
+    Ok(out)
+}
+
+pub fn daily_sums_since(
+    conn: &Connection,
+    since: &str,
+) -> rusqlite::Result<HashMap<String, (u64, u64)>> {
+    grouped_sums(conn, "day", since)
+}
+
+pub fn apps_by_day_since(
+    conn: &Connection,
+    since: &str,
+) -> rusqlite::Result<HashMap<String, HashMap<String, u64>>> {
+    grouped_apps(conn, "day", since)
+}
+
+pub fn monthly_sums_since(
+    conn: &Connection,
+    since: &str,
+) -> rusqlite::Result<HashMap<String, (u64, u64)>> {
+    grouped_sums(conn, "substr(day, 1, 7)", since)
+}
+
+pub fn apps_by_month_since(
+    conn: &Connection,
+    since: &str,
+) -> rusqlite::Result<HashMap<String, HashMap<String, u64>>> {
+    grouped_apps(conn, "substr(day, 1, 7)", since)
+}
+
+/// Drops per-app rows older than `before` (keeps the database small).
+pub fn prune_apps(conn: &Connection, before: &str) -> rusqlite::Result<()> {
+    conn.execute("DELETE FROM usage_apps WHERE day < ?1", params![before])?;
+    Ok(())
+}
+
+// ---------------------------------------------------------------- reminders
+
+fn row_to_reminder(r: &Row<'_>) -> rusqlite::Result<Reminder> {
+    Ok(Reminder {
+        id: r.get(0)?,
+        title: r.get(1)?,
+        due_at: r.get(2)?,
+        repeat: r.get(3)?,
+        done: r.get::<_, i64>(4)? != 0,
+        fired_at: r.get(5)?,
+        snoozed_until: r.get(6)?,
+        created_at: r.get(7)?,
+    })
+}
+
+const REMINDER_COLS: &str = "id, title, due_at, repeat, done, fired_at, snoozed_until, created_at";
+
+/// Every reminder that is not done, soonest first.
+pub fn reminders_active(conn: &Connection) -> rusqlite::Result<Vec<Reminder>> {
+    let sql = format!(
+        "SELECT {REMINDER_COLS} FROM reminders WHERE done = 0
+         ORDER BY COALESCE(snoozed_until, due_at) ASC"
+    );
+    let mut stmt = conn.prepare(&sql)?;
+    let rows = stmt.query_map([], row_to_reminder)?;
+    rows.collect()
+}
+
+pub fn reminder_get(conn: &Connection, id: i64) -> rusqlite::Result<Option<Reminder>> {
+    let sql = format!("SELECT {REMINDER_COLS} FROM reminders WHERE id = ?1");
+    conn.query_row(&sql, params![id], row_to_reminder)
+        .optional()
+}
+
+pub fn reminder_insert(
+    conn: &Connection,
+    title: &str,
+    due_at: i64,
+    repeat: &str,
+    now: i64,
+) -> rusqlite::Result<i64> {
+    conn.execute(
+        "INSERT INTO reminders (title, due_at, repeat, done, created_at) VALUES (?1, ?2, ?3, 0, ?4)",
+        params![title, due_at, repeat, now],
+    )?;
+    Ok(conn.last_insert_rowid())
+}
+
+pub fn reminder_update(
+    conn: &Connection,
+    id: i64,
+    title: &str,
+    due_at: i64,
+    repeat: &str,
+) -> rusqlite::Result<()> {
+    conn.execute(
+        "UPDATE reminders SET title = ?2, due_at = ?3, repeat = ?4, done = 0,
+            fired_at = NULL, snoozed_until = NULL
+         WHERE id = ?1",
+        params![id, title, due_at, repeat],
+    )?;
+    Ok(())
+}
+
+pub fn reminder_set_fired(conn: &Connection, id: i64, at: i64) -> rusqlite::Result<()> {
+    conn.execute(
+        "UPDATE reminders SET fired_at = ?2 WHERE id = ?1",
+        params![id, at],
+    )?;
+    Ok(())
+}
+
+/// Moves a repeating reminder to its next occurrence.
+pub fn reminder_reschedule(conn: &Connection, id: i64, due_at: i64) -> rusqlite::Result<()> {
+    conn.execute(
+        "UPDATE reminders SET due_at = ?2, fired_at = NULL, snoozed_until = NULL WHERE id = ?1",
+        params![id, due_at],
+    )?;
+    Ok(())
+}
+
+pub fn reminder_set_done(conn: &Connection, id: i64) -> rusqlite::Result<()> {
+    conn.execute("UPDATE reminders SET done = 1 WHERE id = ?1", params![id])?;
+    Ok(())
+}
+
+pub fn reminder_snooze(conn: &Connection, id: i64, until: i64) -> rusqlite::Result<()> {
+    conn.execute(
+        "UPDATE reminders SET snoozed_until = ?2 WHERE id = ?1",
+        params![id, until],
+    )?;
+    Ok(())
+}
+
+pub fn reminder_delete(conn: &Connection, id: i64) -> rusqlite::Result<()> {
+    conn.execute("DELETE FROM reminders WHERE id = ?1", params![id])?;
+    Ok(())
+}

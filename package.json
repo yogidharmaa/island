@@ -1,0 +1,33 @@
+{
+  "name": "island",
+  "private": true,
+  "version": "4.0.0",
+  "description": "Island — Dynamic-Island style desktop widget (NetSpeed Monitor V.4) by YogiDharma",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "check": "svelte-check --tsconfig ./tsconfig.json",
+    "test": "tsx tests/run.ts",
+    "tauri": "tauri"
+  },
+  "dependencies": {
+    "@tauri-apps/api": "^2.13.0"
+  },
+  "devDependencies": {
+    "@sveltejs/vite-plugin-svelte": "^7.3.2",
+    "@tauri-apps/cli": "^2.13.0",
+    "svelte": "^5.60.0",
+    "svelte-check": "^4.7.9",
+    "tsx": "^4.23.15",
+    "typescript": "^5.9.3",
+    "vite": "^8.4.1"
+  },
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "allowScripts": {
+    "esbuild@0.28.2": true
+  }
+}

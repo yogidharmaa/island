@@ -1,0 +1,55 @@
+<script lang="ts">
+  // Short confirmation in the island (V.3 toast): icon disc, title, subtitle.
+  import { store } from '../lib/state.svelte';
+  import Icon from '../ui/Icon.svelte';
+
+  const d = $derived(store.toastData);
+  const colors = $derived(
+    d.kind === 'success'
+      ? { halo: '#0f2e2b', core: '#0d9488' }
+      : d.kind === 'info'
+        ? { halo: '#0c2533', core: '#0284c7' }
+        : { halo: '#3b2e08', core: '#eab308' },
+  );
+</script>
+
+<div class="toast">
+  <span class="disc" style:--halo={colors.halo} style:--core={colors.core}>
+    {#if d.kind === 'success'}
+      <span class="draw"><Icon name="check" size={16} stroke={2.6} /></span>
+    {:else if d.kind === 'info'}
+      <Icon name="eye" size={15} stroke={2.2} />
+    {:else}
+      <Icon name="warn" size={16} stroke={2.6} />
+    {/if}
+  </span>
+  <div class="txt">
+    <div class="t-body-b ellipsis">{d.title}</div>
+    {#if d.sub}<div class="t-small ellipsis">{d.sub}</div>{/if}
+  </div>
+</div>
+
+<style>
+  .toast {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 0 22px 0 13px;
+  }
+  .txt {
+    min-width: 0;
+    flex: 1;
+  }
+  .draw :global(path) {
+    stroke-dasharray: 22;
+    stroke-dashoffset: 22;
+    animation: draw 0.45s 0.12s var(--ease-out) forwards;
+  }
+  @keyframes draw {
+    to {
+      stroke-dashoffset: 0;
+    }
+  }
+</style>

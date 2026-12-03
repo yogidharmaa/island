@@ -1,0 +1,292 @@
+//! Local reminders: storage helpers + a 1-second scheduler that turns due
+//! reminders into island activities (and Windows notifications).
+
+use std::collections::HashSet;
+use std::time::Duration;
+
+use chrono::{Datelike, Local, Weekday};
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+use tauri::{AppHandle, Emitter, Manager};
+
+use crate::activity::{windows_notify, Activity};
+use crate::state::AppState;
+use crate::{db, util};
+
+pub const REPEATS: [&str; 4] = ["none", "daily", "weekly", "weekdays"];
+
+/// An upcoming reminder takes over the compact island this long before it is due.
+const NEXT_LEAD_MS: i64 = 15 * 60_000;
+/// One-time reminders overdue for longer than this stay in the list but leave the island.
+const STALE_MS: i64 = 12 * 3_600_000;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Reminder {
+    pub id: i64,
+    pub title: String,
+    pub due_at: i64,
+    pub repeat: String,
+    pub done: bool,
+    pub fired_at: Option<i64>,
+    pub snoozed_until: Option<i64>,
+    pub created_at: i64,
+}
+
+impl Reminder {
+    pub fn effective_due(&self) -> i64 {
+        self.snoozed_until.unwrap_or(self.due_at)
+    }
+}
+
+/// Next occurrence after `now` for repeating reminders (local wall-clock time is kept).
+pub fn next_due(due_at: i64, repeat: &str, now: i64) -> Option<i64> {
+    let start = util::local_from_ms(due_at)?;
+    let mut naive = start.naive_local();
+    for _ in 0..1000 {
+        naive = match repeat {
+            "daily" | "weekdays" => naive + chrono::Duration::days(1),
+            "weekly" => naive + chrono::Duration::days(7),
+            _ => return None,
+        };
+        if repeat == "weekdays" && matches!(naive.weekday(), Weekday::Sat | Weekday::Sun) {
+            continue;
+        }
+        let ms = naive
+            .and_local_timezone(Local)
+            .earliest()?
+            .timestamp_millis();
+        if ms > now {
+            return Some(ms);
+        }
+    }
+    None
+}
+
+// ------------------------------------------------------------------ scheduler
+
+pub fn spawn(app: AppHandle) {
+    tauri::async_runtime::spawn(async move {
+        let st = app.state::<AppState>();
+        loop {
+            tick(&app);
+            let _ =
+                tokio::time::timeout(Duration::from_secs(1), st.reminders_wake.notified()).await;
+        }
+    });
+}
+
+fn due_activity(r: &Reminder, eff: i64) -> Activity {
+    let mut a = Activity::new(&format!("reminder:{}", r.id), "reminder", "due", &r.title);
+    a.slot = "primary".into();
+    a.priority = 100;
+    a.popup = true;
+    a.popup_key = eff.to_string();
+    a.starts_at = Some(eff);
+    a.actions = vec!["snooze".into(), "done".into()];
+    a.data = json!({ "reminderId": r.id, "repeat": r.repeat });
+    a
+}
+
+fn next_activity(r: &Reminder) -> Activity {
+    let mut a = Activity::new("reminder-next", "reminder", "upcoming", &r.title);
+    a.slot = "primary".into();
+    a.priority = 60;
+    a.starts_at = Some(r.effective_due());
+    a.data = json!({ "reminderId": r.id, "repeat": r.repeat });
+    a
+}
+
+fn tick(app: &AppHandle) {
+    let st = app.state::<AppState>();
+    let now = util::now_ms();
+
+    let list = match st.db.lock() {
+        Ok(conn) => db::reminders_active(&conn).unwrap_or_default(),
+        Err(_) => return,
+    };
+
+    let mut showing: HashSet<String> = HashSet::new();
+    let mut to_fire: Vec<Reminder> = Vec::new();
+    let mut to_roll: Vec<(i64, i64)> = Vec::new();
+    let mut next: Option<&Reminder> = None;
+
+    for r in &list {
+        let eff = r.effective_due();
+        if eff <= now {
+            if now - eff > STALE_MS {
+                // Missed for a long time: repeating ones roll forward, one-time ones go quiet.
+                if r.repeat != "none" {
+                    if let Some(n) = next_due(r.due_at, &r.repeat, now) {
+                        to_roll.push((r.id, n));
+                    }
+                }
+                continue;
+            }
+            let id = format!("reminder:{}", r.id);
+            st.bus.upsert(due_activity(r, eff));
+            showing.insert(id);
+            if r.fired_at.map_or(true, |f| f < eff) {
+                to_fire.push(r.clone());
+            }
+        } else if eff - now <= NEXT_LEAD_MS && next.map_or(true, |n| eff < n.effective_due()) {
+            next = Some(r);
+        }
+    }
+
+    if !to_fire.is_empty() || !to_roll.is_empty() {
+        if let Ok(conn) = st.db.lock() {
+            for r in &to_fire {
+                let _ = db::reminder_set_fired(&conn, r.id, now);
+            }
+            for (id, due) in &to_roll {
+                let _ = db::reminder_reschedule(&conn, *id, *due);
+            }
+        }
+    }
+
+    if !to_fire.is_empty() {
+        let (notify_pref, lang) = st
+            .settings
+            .read()
+            .map(|s| (s.reminder_windows_notify, s.language.clone()))
+            .unwrap_or((true, "id".into()));
+        let quiet_island = st
+            .island
+            .lock()
+            .map(|i| i.ghost || !i.visible)
+            .unwrap_or(false);
+        if notify_pref || quiet_island {
+            let body = if lang == "en" {
+                "Reminder · Island"
+            } else {
+                "Pengingat · Island"
+            };
+            for r in &to_fire {
+                windows_notify(app, &r.title, body);
+            }
+        }
+    }
+    if !to_roll.is_empty() {
+        let _ = app.emit("reminders:changed", ());
+    }
+
+    match next {
+        Some(r) => st.bus.upsert(next_activity(r)),
+        None => st.bus.remove("reminder-next"),
+    }
+
+    for a in st.bus.snapshot() {
+        if a.id.starts_with("reminder:") && !showing.contains(&a.id) {
+            st.bus.remove(&a.id);
+        }
+    }
+    st.bus.purge_expired(now);
+}
+
+// ------------------------------------------------------------------ actions
+
+fn changed(app: &AppHandle) {
+    let _ = app.emit("reminders:changed", ());
+    app.state::<AppState>().reminders_wake.notify_one();
+}
+
+fn clean_title(title: &str) -> Result<String, String> {
+    let t: String = title.trim().chars().take(200).collect();
+    if t.is_empty() {
+        return Err("empty_title".into());
+    }
+    Ok(t)
+}
+
+fn check_repeat(repeat: &str) -> Result<(), String> {
+    if REPEATS.contains(&repeat) {
+        Ok(())
+    } else {
+        Err("bad_repeat".into())
+    }
+}
+
+pub fn list(app: &AppHandle) -> Result<Vec<Reminder>, String> {
+    let st = app.state::<AppState>();
+    let conn = st.db.lock().map_err(util::err)?;
+    db::reminders_active(&conn).map_err(util::err)
+}
+
+pub fn add(app: &AppHandle, title: &str, due_at: i64, repeat: &str) -> Result<Reminder, String> {
+    let title = clean_title(title)?;
+    check_repeat(repeat)?;
+    let now = util::now_ms();
+    let st = app.state::<AppState>();
+    let created = {
+        let conn = st.db.lock().map_err(util::err)?;
+        let id = db::reminder_insert(&conn, &title, due_at, repeat, now).map_err(util::err)?;
+        db::reminder_get(&conn, id)
+            .map_err(util::err)?
+            .ok_or_else(|| "insert_failed".to_string())?
+    };
+    changed(app);
+    Ok(created)
+}
+
+pub fn update(
+    app: &AppHandle,
+    id: i64,
+    title: &str,
+    due_at: i64,
+    repeat: &str,
+) -> Result<(), String> {
+    let title = clean_title(title)?;
+    check_repeat(repeat)?;
+    let st = app.state::<AppState>();
+    {
+        let conn = st.db.lock().map_err(util::err)?;
+        db::reminder_update(&conn, id, &title, due_at, repeat).map_err(util::err)?;
+    }
+    st.bus.remove(&format!("reminder:{id}"));
+    changed(app);
+    Ok(())
+}
+
+pub fn delete(app: &AppHandle, id: i64) -> Result<(), String> {
+    let st = app.state::<AppState>();
+    {
+        let conn = st.db.lock().map_err(util::err)?;
+        db::reminder_delete(&conn, id).map_err(util::err)?;
+    }
+    st.bus.remove(&format!("reminder:{id}"));
+    changed(app);
+    Ok(())
+}
+
+/// Marks a reminder done; repeating reminders move to their next occurrence.
+pub fn complete(app: &AppHandle, id: i64) -> Result<(), String> {
+    let st = app.state::<AppState>();
+    {
+        let conn = st.db.lock().map_err(util::err)?;
+        let Some(r) = db::reminder_get(&conn, id).map_err(util::err)? else {
+            return Ok(());
+        };
+        match next_due(r.due_at, &r.repeat, util::now_ms()) {
+            Some(next) => db::reminder_reschedule(&conn, id, next).map_err(util::err)?,
+            None => db::reminder_set_done(&conn, id).map_err(util::err)?,
+        }
+    }
+    st.bus.remove(&format!("reminder:{id}"));
+    changed(app);
+    Ok(())
+}
+
+pub fn snooze(app: &AppHandle, id: i64, minutes: Option<u32>) -> Result<(), String> {
+    let st = app.state::<AppState>();
+    let mins =
+        minutes.unwrap_or_else(|| st.settings.read().map(|s| s.snooze_minutes).unwrap_or(10));
+    let until = util::now_ms() + i64::from(mins.clamp(1, 24 * 60)) * 60_000;
+    {
+        let conn = st.db.lock().map_err(util::err)?;
+        db::reminder_snooze(&conn, id, until).map_err(util::err)?;
+    }
+    st.bus.remove(&format!("reminder:{id}"));
+    changed(app);
+    Ok(())
+}

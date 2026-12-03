@@ -1,0 +1,337 @@
+/* Island design tokens (V.3 palette) and shared building blocks. */
+:root {
+  --isl: #000000;
+  --isl-edge: #26262b;
+  --card: #101012;
+  --card-hi: #18181c;
+  --line: #1f1f24;
+  --txt: #f4f4f5;
+  --txt2: #a1a1aa;
+  --muted: #71717a;
+  --dim: #52525b;
+  --faint: #3f3f46;
+  --teal: #2dd4bf;
+  --teal-fill: #0f2a27;
+  --purp: #c084fc;
+  --purp-fill: #221632;
+  --yel: #facc15;
+  --yel-fill: #33290a;
+  --yel-card: #241d07;
+  --blue: #0284c7;
+  --blue-hi: #0369a1;
+  --blue-rim: #38bdf8;
+  --green: #15803d;
+  --green-hi: #16a34a;
+  --red: #dc2626;
+  --red-soft: #f87171;
+  --btn: #17171a;
+  --btn-hi: #26262c;
+
+  --font: 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif;
+  --font-display: 'Segoe UI Variable Display', 'Segoe UI', system-ui, sans-serif;
+  --ease-out: cubic-bezier(0.22, 0.8, 0.3, 1);
+
+  color-scheme: dark;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: transparent;
+  color: var(--txt);
+  font: 400 13px/1.35 var(--font);
+  user-select: none;
+  -webkit-user-select: none;
+  text-rendering: optimizeLegibility;
+}
+
+#app {
+  width: 100%;
+  height: 100%;
+}
+
+button {
+  font: inherit;
+  color: inherit;
+  margin: 0;
+  padding: 0;
+  border: none;
+  background: none;
+  cursor: pointer;
+}
+
+button:focus-visible,
+input:focus-visible {
+  outline: 2px solid var(--blue-rim);
+  outline-offset: 1px;
+}
+
+input {
+  font: inherit;
+  color: inherit;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+img {
+  -webkit-user-drag: none;
+}
+
+/* ---------------------------------------------------------------- text */
+
+.num {
+  font-variant-numeric: tabular-nums;
+}
+
+.tag {
+  font: 700 10px/1 var(--font);
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.t-title {
+  font: 700 15px/1.2 var(--font-display);
+  color: var(--txt);
+}
+
+.t-body {
+  font: 400 13px/1.3 var(--font);
+  color: #e4e4e7;
+}
+
+.t-body-b {
+  font: 600 13px/1.3 var(--font);
+  color: var(--txt);
+}
+
+.t-small {
+  font: 400 12px/1.3 var(--font);
+  color: var(--txt2);
+}
+
+.t-dim {
+  color: var(--dim);
+}
+
+.ellipsis {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
+.wm {
+  font: italic 400 10px/1 var(--font);
+  color: var(--faint);
+  white-space: nowrap;
+}
+
+/* ---------------------------------------------------------------- blocks */
+
+.card {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 18px;
+}
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 12px;
+  border-radius: 13px;
+  font: 600 12px/1 var(--font);
+  color: var(--txt);
+  background: var(--btn);
+  box-shadow: inset 0 0 0 1px #2a2a30;
+  white-space: nowrap;
+  transition:
+    background 0.16s,
+    box-shadow 0.16s,
+    transform 0.16s cubic-bezier(0.3, 0.7, 0.4, 1.4);
+}
+.btn:hover {
+  background: var(--btn-hi);
+}
+.btn:active {
+  transform: scale(0.96);
+}
+.btn:disabled {
+  opacity: 0.45;
+  pointer-events: none;
+}
+.btn.primary {
+  background: var(--blue);
+  box-shadow: inset 0 0 0 1px var(--blue-rim);
+}
+.btn.primary:hover {
+  background: var(--blue-hi);
+}
+.btn.danger {
+  background: var(--red);
+  box-shadow: inset 0 0 0 1px #ef4444;
+}
+.btn.danger:hover {
+  background: #b91c1c;
+}
+.btn.soft-danger {
+  background: #2a1416;
+  color: #fca5a5;
+  box-shadow: inset 0 0 0 1px #7f1d1d;
+}
+.btn.soft-danger:hover {
+  background: #3a1719;
+}
+.btn.ok {
+  background: var(--green);
+  box-shadow: inset 0 0 0 1px #22c55e;
+}
+.btn.busy {
+  background: var(--faint);
+  color: var(--txt2);
+  box-shadow: inset 0 0 0 1px var(--dim);
+}
+.btn.big {
+  height: 30px;
+  border-radius: 15px;
+  padding: 0 16px;
+  font-size: 12.5px;
+}
+
+.field {
+  height: 28px;
+  width: 100%;
+  padding: 0 10px;
+  border-radius: 10px;
+  border: 1px solid #26262c;
+  background: #0b0b0d;
+  font: 400 12.5px/1 var(--font);
+  color: var(--txt);
+  outline: none;
+  transition: border-color 0.16s;
+}
+.field:focus {
+  border-color: var(--blue-rim);
+}
+.field::placeholder {
+  color: var(--dim);
+}
+
+.scroll {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: #2a2a30 transparent;
+}
+.scroll::-webkit-scrollbar {
+  width: 6px;
+}
+.scroll::-webkit-scrollbar-thumb {
+  background: #2a2a30;
+  border-radius: 3px;
+}
+.scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+/* Full-page header: back · title · action */
+.fh {
+  position: relative;
+  display: flex;
+  align-items: center;
+  height: 40px;
+  gap: 10px;
+}
+.fh .fh-title {
+  flex: 1;
+  min-width: 0;
+}
+.fh .fh-title.center {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  text-align: center;
+  width: 240px;
+}
+
+.empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 100%;
+  color: var(--muted);
+  text-align: center;
+}
+.empty .empty-ic {
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  background: var(--card-hi);
+  color: var(--txt2);
+  margin-bottom: 2px;
+}
+
+/* Icon disc used by toast / alert / confirm (V.3 halo + core). */
+.disc {
+  position: relative;
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  background: var(--halo, #0f2e2b);
+}
+.disc::before {
+  content: '';
+  position: absolute;
+  inset: 5px;
+  border-radius: 50%;
+  background: var(--core, #0d9488);
+}
+.disc > * {
+  position: relative;
+  color: var(--glyph, #fff);
+}
+
+/* Yellow "too fast" pulse (V.3 lerp between accent and yellow). */
+@keyframes pulse-yel {
+  50% {
+    color: var(--yel);
+  }
+}
+@keyframes pulse-card {
+  50% {
+    background: var(--yel-card);
+    border-color: var(--yel);
+  }
+}
+@keyframes pulse-tag {
+  50% {
+    color: #fde047;
+  }
+}
+@keyframes ring {
+  0% {
+    box-shadow: 0 0 0 0 rgba(250, 204, 21, 0.55);
+  }
+  100% {
+    box-shadow: 0 0 0 7px rgba(250, 204, 21, 0);
+  }
+}
